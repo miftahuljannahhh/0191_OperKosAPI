@@ -9,37 +9,40 @@ const favorit = require('../controllers/favoritController');
 const user = require('../controllers/userController');
 
 const w = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const client = role('CLIENT');
+const admin = role('ADMIN');
 
 router.use('/auth', require('./auth'));
 
 router.get('/kategori', auth, w(kategori.list));
-router.post('/admin/kategori', auth, role('ADMIN'), w(kategori.create));
-router.put('/admin/kategori/:id', auth, role('ADMIN'), w(kategori.update));
-router.delete('/admin/kategori/:id', auth, role('ADMIN'), w(kategori.remove));
+router.post('/kategori', auth, admin, w(kategori.create));
+router.put('/kategori/:id', auth, admin, w(kategori.update));
+router.delete('/kategori/:id', auth, admin, w(kategori.remove));
 
-router.get('/barang', auth, w(barang.list));
-router.get('/barang/saya', auth, w(barang.saya));
-router.get('/barang/:id', auth, w(barang.detail));
-router.post('/barang', auth, upload.single('foto'), w(barang.create));
-router.put('/barang/:id', auth, upload.single('foto'), w(barang.update));
-router.delete('/barang/:id', auth, w(barang.remove));
+router.get('/barang', auth, client, w(barang.list));
+router.get('/barang/saya', auth, client, w(barang.saya));
+router.get('/barang/:id', auth, client, w(barang.detail));
+router.post('/barang', auth, client, upload.single('foto'), w(barang.create));
+router.put('/barang/:id', auth, client, upload.single('foto'), w(barang.update));
+router.delete('/barang/:id', auth, client, w(barang.remove));
 
-router.post('/pesanan', auth, w(pesanan.create));
-router.get('/pesanan/saya', auth, w(pesanan.saya));
-router.get('/pesanan/masuk', auth, w(pesanan.masuk));
-router.get('/pesanan/export', auth, w(pesanan.exportCsv));
-router.get('/pesanan/:id', auth, w(pesanan.detail));
-router.put('/pesanan/:id/catatan', auth, w(pesanan.ubahCatatan));
-router.put('/pesanan/:id/status', auth, w(pesanan.ubahStatus));
+router.get('/pesanan', auth, client, w(pesanan.list));
+router.post('/pesanan', auth, client, w(pesanan.create));
+router.get('/pesanan/:id', auth, client, w(pesanan.detail));
+router.patch('/pesanan/:id/status', auth, client, w(pesanan.ubahStatus));
+router.delete('/pesanan/:id', auth, client, w(pesanan.remove));
 
-router.get('/favorit', auth, w(favorit.list));
-router.post('/favorit', auth, w(favorit.create));
-router.put('/favorit/:id', auth, w(favorit.update));
-router.delete('/favorit/:id', auth, w(favorit.remove));
+router.get('/favorit', auth, client, w(favorit.list));
+router.post('/favorit', auth, client, w(favorit.create));
+router.put('/favorit/:id', auth, client, w(favorit.update));
+router.delete('/favorit/:id', auth, client, w(favorit.remove));
 
+router.get('/users', auth, admin, w(user.list));
+router.post('/users', auth, admin, w(user.create));
+router.put('/users/:id', auth, admin, w(user.update));
+router.delete('/users/:id', auth, admin, w(user.remove));
+
+router.get('/profil', auth, w(user.profil));
 router.put('/profil', auth, w(user.profilUbah));
-router.get('/admin/users', auth, role('ADMIN'), w(user.list));
-router.put('/admin/users/:id', auth, role('ADMIN'), w(user.update));
-router.delete('/admin/users/:id', auth, role('ADMIN'), w(user.remove));
 
 module.exports = router;

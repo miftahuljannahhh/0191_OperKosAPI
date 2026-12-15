@@ -1,5 +1,3 @@
-const fs = require('fs');
-const path = require('path');
 const db = require('../config/db');
 
 const SELECT = `
@@ -13,12 +11,18 @@ const SELECT = `
   JOIN users ub ON ub.id = p.pembeli_id
   JOIN users up ON up.id = b.penjual_id`;
 
+const STATUS = ['Diajukan', 'Disetujui', 'Selesai', 'Dibatalkan'];
+
 exports.create = async (req, res) => {
-  const { barang_id, catatan } = req.body;
-  if (!barang_id) return res.status(400).json({ pesan: 'barang_id wajib diisi' });
+  const { barang_id } = req.body;
+  const catatan = (req.body.catatan || '').trim();
+  if (!barang_id) return res.status(400).json({ pesan: 'Data tidak valid', errors: { barang_id: 'Barang wajib dipilih' } });
+  if (catatan.length > 300)
+    return res.status(400).json({ pesan: 'Data tidak valid', errors: { catatan: 'Catatan maksimal 300 karakter' } });
+
   const b = await db.query('SELECT * FROM barang WHERE id = $1', [barang_id]);
   if (!b.rowCount) return res.status(404).json({ pesan: 'Barang tidak ditemukan' });
-  if (b.rows[0].penjual_id === req.user.id) return res.status(400).json({ pesan: 'Tidak bisa memesan barang sendiri' });
+  if (b.rows[0].penjual_id === req.user.id) return res.status(400).json({ pesan: 'Tidak dapat memesan barang sendiri' });
   if (b.rows[0].status !== 'Tersedia') return res.status(409).json({ pesan: 'Barang sudah terjual' });
   try {
     const r = await db.query(
@@ -26,18 +30,22 @@ exports.create = async (req, res) => {
       [barang_id, req.user.id, catatan || null]);
     res.status(201).json({ pesan: 'Pesanan diajukan', id: r.rows[0].id });
   } catch (e) {
-    if (e.code === '23505') return res.status(409).json({ pesan: 'Kamu sudah punya pesanan aktif untuk barang ini' });
+    if (e.code === '23505') return res.status(409).json({ pesan: 'Kamu sudah memiliki pesanan aktif untuk barang ini' });
     throw e;
   }
 };
 
-exports.saya = async (req, res) => {
-  const r = await db.query(`${SELECT} WHERE p.pembeli_id = $1 ORDER BY p.tanggal DESC`, [req.user.id]);
-  res.json(r.rows);
-};
-
-exports.masuk = async (req, res) => {
-  const r = await db.query(`${SELECT} WHERE b.penjual_id = $1 ORDER BY p.tanggal DESC`, [req.user.id]);
+exports.list = async (req, res) => {
+  const masuk = req.query.tipe === 'masuk';
+  const cond = [masuk ? 'b.penjual_id = $1' : 'p.pembeli_id = $1'];
+  const val = [req.user.id];
+  const search = (req.query.search || '').trim();
+  if (search) { val.push(`%${search}%`); cond.push(`b.judul ILIKE $${val.length}`); }
+  if (req.query.status) {
+    if (!STATUS.includes(req.query.status)) return res.status(400).json({ pesan: 'Status tidak valid' });
+    val.push(req.query.status); cond.push(`p.status = $${val.length}`);
+  }
+  const r = await db.query(`${SELECT} WHERE ${cond.join(' AND ')} ORDER BY p.tanggal DESC`, val);
   res.json(r.rows);
 };
 
@@ -45,21 +53,15 @@ exports.detail = async (req, res) => {
   const r = await db.query(`${SELECT} WHERE p.id = $1`, [req.params.id]);
   const p = r.rows[0];
   if (!p) return res.status(404).json({ pesan: 'Pesanan tidak ditemukan' });
-  if (![p.pembeli_id, p.penjual_id].includes(req.user.id) && req.user.role !== 'ADMIN')
-    return res.status(403).json({ pesan: 'Tidak punya akses' });
+  if (![p.pembeli_id, p.penjual_id].includes(req.user.id)) return res.status(403).json({ pesan: 'Tidak memiliki akses' });
   res.json(p);
-};
-
-exports.ubahCatatan = async (req, res) => {
-  const r = await db.query(
-    `UPDATE pesanan SET catatan = $1 WHERE id = $2 AND pembeli_id = $3 AND status = 'Diajukan' RETURNING id`,
-    [req.body.catatan || null, req.params.id, req.user.id]);
-  if (!r.rowCount) return res.status(400).json({ pesan: 'Catatan hanya bisa diubah pembeli saat status Diajukan' });
-  res.json({ pesan: 'Catatan diperbarui' });
 };
 
 exports.ubahStatus = async (req, res) => {
   const { status } = req.body;
+  if (!STATUS.includes(status) || status === 'Diajukan')
+    return res.status(400).json({ pesan: 'Status tidak valid' });
+
   const client = await db.connect();
   try {
     await client.query('BEGIN');
@@ -70,23 +72,18 @@ exports.ubahStatus = async (req, res) => {
     if (!p) { await client.query('ROLLBACK'); return res.status(404).json({ pesan: 'Pesanan tidak ditemukan' }); }
     const penjual = p.penjual_id === req.user.id;
     const pembeli = p.pembeli_id === req.user.id;
-    if (!penjual && !pembeli) { await client.query('ROLLBACK'); return res.status(403).json({ pesan: 'Tidak punya akses' }); }
+    if (!penjual && !pembeli) { await client.query('ROLLBACK'); return res.status(403).json({ pesan: 'Tidak memiliki akses' }); }
 
     const boleh =
-      (status === 'Disetujui' && penjual && p.status === 'Diajukan') ||
-      (status === 'Selesai' && penjual && p.status === 'Disetujui') ||
-      (status === 'Dibatalkan' && ['Diajukan', 'Disetujui'].includes(p.status));
-    if (!boleh) { await client.query('ROLLBACK'); return res.status(400).json({ pesan: 'Perubahan status tidak diizinkan' }); }
+      (penjual && p.status === 'Diajukan' && ['Disetujui', 'Dibatalkan'].includes(status)) ||
+      (penjual && p.status === 'Disetujui' && ['Selesai', 'Dibatalkan'].includes(status)) ||
+      (pembeli && ['Diajukan', 'Disetujui'].includes(p.status) && status === 'Dibatalkan');
+    if (!boleh) { await client.query('ROLLBACK'); return res.status(409).json({ pesan: 'Perubahan status tidak diizinkan' }); }
 
     await client.query('UPDATE pesanan SET status = $1 WHERE id = $2', [status, p.id]);
-    if (status === 'Selesai') {
-      await client.query("UPDATE barang SET status = 'Terjual' WHERE id = $1", [p.barang_id]);
-      await client.query(
-        "UPDATE pesanan SET status = 'Dibatalkan' WHERE barang_id = $1 AND id <> $2 AND status IN ('Diajukan','Disetujui')",
-        [p.barang_id, p.id]);
-    }
+    if (status === 'Selesai') await client.query("UPDATE barang SET status = 'Terjual' WHERE id = $1", [p.barang_id]);
     await client.query('COMMIT');
-    res.json({ pesan: `Status menjadi ${status}` });
+    res.json({ pesan: `Status pesanan menjadi ${status}` });
   } catch (e) {
     await client.query('ROLLBACK');
     throw e;
@@ -95,22 +92,13 @@ exports.ubahStatus = async (req, res) => {
   }
 };
 
-exports.exportCsv = async (req, res) => {
-  const r = await db.query(
-    `${SELECT} WHERE p.pembeli_id = $1 OR b.penjual_id = $1 ORDER BY p.tanggal DESC`, [req.user.id]);
-  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const baris = ['id,barang,harga,pembeli,penjual,tanggal,status,catatan'];
-  r.rows.forEach((p) => baris.push(
-    [p.id, p.judul, p.harga, p.pembeli, p.penjual, new Date(p.tanggal).toISOString(), p.status, p.catatan].map(esc).join(',')));
-  const csv = '\ufeff' + baris.join('\n');
-
-  const d = new Date(); const pad = (n) => String(n).padStart(2, '0');
-  const nama = `riwayat_pesanan_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.csv`;
-  const dir = path.join(__dirname, '..', '..', 'exports');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, nama), csv);
-
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${nama}"`);
-  res.send(csv);
+exports.remove = async (req, res) => {
+  const r = await db.query('SELECT pembeli_id, status FROM pesanan WHERE id = $1', [req.params.id]);
+  const p = r.rows[0];
+  if (!p) return res.status(404).json({ pesan: 'Pesanan tidak ditemukan' });
+  if (p.pembeli_id !== req.user.id) return res.status(403).json({ pesan: 'Hanya pembeli yang dapat menghapus pesanan' });
+  if (!['Selesai', 'Dibatalkan'].includes(p.status))
+    return res.status(409).json({ pesan: 'Hanya pesanan Selesai atau Dibatalkan yang dapat dihapus' });
+  await db.query('DELETE FROM pesanan WHERE id = $1', [req.params.id]);
+  res.json({ pesan: 'Pesanan dihapus' });
 };

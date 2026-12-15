@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const db = require('../config/db');
+const v = require('../utils/validasi');
 
 const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
 
@@ -25,17 +26,17 @@ const dataUser = (u) => ({ id: u.id, nama: u.nama, email: u.email, no_hp: u.no_h
 exports.register = async (req, res) => {
   try {
     const { nama, email, no_hp, password } = req.body;
-    if (!nama || !email || !password) return res.status(400).json({ pesan: 'Nama, email, dan password wajib diisi' });
-    if (password.length < 6) return res.status(400).json({ pesan: 'Password minimal 6 karakter' });
+    const err = v.akun(req.body);
+    if (!v.kosong(err)) return v.kirim(res, err);
 
     const ada = await db.query('SELECT 1 FROM users WHERE email = $1', [email.toLowerCase()]);
-    if (ada.rowCount) return res.status(409).json({ pesan: 'Email sudah terdaftar' });
+    if (ada.rowCount) return res.status(409).json({ pesan: 'Email sudah terdaftar', errors: { email: 'Email sudah terdaftar' } });
 
     const passwordHash = await bcrypt.hash(password, 10);
     const r = await db.query(
       `INSERT INTO users (nama, email, no_hp, password_hash, role)
        VALUES ($1, $2, $3, $4, 'CLIENT') RETURNING *`,
-      [nama, email.toLowerCase(), no_hp || null, passwordHash]
+      [nama.trim(), email.toLowerCase(), no_hp, passwordHash]
     );
     res.status(201).json({ pesan: 'Registrasi berhasil', user: dataUser(r.rows[0]) });
   } catch (e) {

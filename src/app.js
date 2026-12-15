@@ -13,8 +13,11 @@ app.use('/api', require('./routes'));
 
 app.use((err, req, res, next) => {
   console.error(err);
-  if (err.name === 'MulterError' || /JPG|PNG/.test(err.message)) {
-    return res.status(400).json({ pesan: err.message });
+  if (err.name === 'MulterError' || /JPG atau PNG/.test(err.message)) {
+    return res.status(400).json({
+      pesan: 'Data tidak valid',
+      errors: { foto: err.code === 'LIMIT_FILE_SIZE' ? 'Ukuran foto maksimal 2 MB' : err.message },
+    });
   }
   res.status(500).json({ pesan: 'Terjadi kesalahan server' });
 });

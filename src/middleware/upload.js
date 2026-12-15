@@ -15,5 +15,5 @@ module.exports = multer({
   storage,
   limits: { fileSize: 2 * 1024 * 1024 },
   fileFilter: (req, file, cb) =>
-    /^image\/(jpeg|png|webp)$/.test(file.mimetype) ? cb(null, true) : cb(new Error('Hanya JPG/PNG/WEBP')),
+    /^image\/(jpeg|png)$/.test(file.mimetype) ? cb(null, true) : cb(new Error('Foto harus JPG atau PNG')),
 });
